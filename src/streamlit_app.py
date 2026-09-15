@@ -11,15 +11,16 @@ import plotly.express as px
 import streamlit as st
 import streamlit.components.v1 as components
 
-from arxiv_searcher import ARXIV_CATEGORIES, Paper, search
-
-from exceptions import (
-    ArxivFetchingError,
-    ArxivSearcherError,
+from composition import search_service
+from domain.exceptions import (
+    InvalidCategoryError,
     InvalidDateRangeError,
     InvalidKeywordError,
+    SourceRateLimitedError,
+    SourceUnavailableError,
     TooManyKeywordsError,
 )
+from domain.models import Paper, SearchRequest
 from ml.ml_utils import (
     MAX_NUMBER_OF_CLUSTERS,
     MIN_PAPERS_FOR_CLUSTERING,
@@ -38,14 +39,15 @@ class ClusteringMethod(str, Enum):
 def search_papers(
     keywords: str, start_date: date, end_date: date, sort_opt: str, category_option: str, max_results: int
 ) -> List[Paper]:
-    return search(
-        keywords=keywords,
+    request = SearchRequest(
+        keywords=tuple(item.strip() for item in keywords.split(",")),
         start_date=start_date,
         end_date=end_date,
         sort_by=sort_opt,
         category=category_option,
         max_results=max_results,
     )
+    return search_service.search(request)
 
 
 def is_noise_cluster(cid: int) -> bool:
@@ -274,14 +276,15 @@ def load_default_results() -> dict:
     ed = date.today()
     cat = "Computer Science"
     
-    papers = search(
-        keywords=DEFAULT_KEYWORDS,
+    request = SearchRequest(
+        keywords=tuple(item.strip() for item in DEFAULT_KEYWORDS.split(",")),
         start_date=sd, 
         end_date=ed, 
         sort_by=ORDER_BY_OPTIONS["Relevance"], 
         category=cat,
         max_results=300
     )
+    papers = search_service.search(request)
     
     res = get_default_session_state()
     res["searched"] = True
@@ -334,7 +337,7 @@ with col_keywords:
 with col_category:
     category_option = st.selectbox(
         "Category",
-        ARXIV_CATEGORIES.keys(),
+        search_service.categories(),
         index=0,
         help="Focus your search on a specific research field",
     )
@@ -355,7 +358,9 @@ with col_end_date:
 
 with col_order_by:
     sort_option = st.selectbox(
-        "Order By", ORDER_BY_OPTIONS.keys(), help="Order applied to arXiv search"
+        "Order By",
+        ORDER_BY_OPTIONS.keys(),
+        help=f"Order applied to {search_service.source_name} search",
     )
 
 with col_max_results:
@@ -407,19 +412,29 @@ if search_button:
 
             st.session_state["search_results"]["clusters"] = ui_clusters
             st.session_state["search_results"]["top_words"] = ui_top_words
-        except (InvalidKeywordError, InvalidDateRangeError, TooManyKeywordsError) as e:
+        except (
+            InvalidCategoryError,
+            InvalidKeywordError,
+            InvalidDateRangeError,
+            TooManyKeywordsError,
+        ) as e:
             st.error(f"⚠️ {str(e)}")
             logging.error(f"Input error: {str(e)}")
 
-        except ArxivFetchingError as e:
+        except SourceRateLimitedError as e:
             # When not able to fetch papers for the user's query, show the previous result
             if previous_results.get("searched"):
-                st.warning("We couldn't fetch papers right now due to arXiv rate limiting. Please try again in a few minutes. In the meantime, we are safely keeping your currently displayed results.")
+                st.warning(f"We couldn't fetch papers right now due to {search_service.source_name} rate limiting. Please try again in a few minutes. In the meantime, we are safely keeping your currently displayed results.")
                 st.session_state["search_results"] = previous_results
             else:
-                st.warning("We couldn't fetch papers right now due to arXiv rate limiting. Please try again in a few minutes. Showing sample papers in the meantime.")
+                st.warning(f"We couldn't fetch papers right now due to {search_service.source_name} rate limiting. Please try again in a few minutes. Showing sample papers in the meantime.")
                 st.session_state["search_results"] = load_default_results()
-            logging.error(f"ArXiv Fetching Error details: {str(e)}")
+            logging.error(f"Literature source error details: {str(e)}")
+
+        except SourceUnavailableError as e:
+            st.error(f"⚠️ {search_service.source_name} is currently unavailable")
+            st.session_state["search_results"] = previous_results
+            logging.error(f"Literature source error details: {str(e)}")
 
         except Exception as e:
             st.error("⚠️ An unexpected error occurred")
@@ -485,7 +500,7 @@ if st.session_state["search_results"].get("searched") and st.session_state["sear
                 _, col_center, _ = st.columns([1, 2, 1])
                 with col_center:
                     cluster_button = st.button("Run Clustering", use_container_width=True)
-                st.markdown(f"<div style='margin-bottom:-1rem;'></div>", unsafe_allow_html=True)
+                st.markdown("<div style='margin-bottom:-1rem;'></div>", unsafe_allow_html=True)
 
             if cluster_button:
                 # Clusters are returned as a dictionary with keys from 0 to N-1
@@ -540,7 +555,7 @@ if st.session_state["search_results"].get("searched") and st.session_state["sear
 
                 # Show All / Show less toggle
                 if total_clusters > optimal_k:
-                    toggle_label = f"Show All" if not show_all else "Show Less"
+                    toggle_label = "Show All" if not show_all else "Show Less"
                     st.markdown(
                         f"<div class='cluster-showing-label'>Showing {len(visible_cluster_ids)} of {total_clusters} clusters</div>",
                         unsafe_allow_html=True
@@ -694,7 +709,7 @@ if st.session_state["search_results"].get("searched") and st.session_state["sear
                         </div>
                         <div class="paper-metadata">
                             <span>📅 {paper_date}</span>
-                            <span>🔗 <a href="{paper.link}">View on arXiv</a></span>
+                            <span>🔗 <a href="{paper.link}">View on {paper.source}</a></span>
                         </div>
                     </div>
                     """
@@ -702,19 +717,24 @@ if st.session_state["search_results"].get("searched") and st.session_state["sear
 
                     with st.expander("View details"):
                         authors_str = ", ".join(paper.authors)
+                        pdf_link = (
+                            f"[📄 <a href='{paper.pdf_link}'>PDF</a>]"
+                            if paper.pdf_link
+                            else ""
+                        )
                         st.markdown(
                             f"""
                             <div class='paper-authors'><strong>Authors:</strong> {authors_str}</div>
-                            [📄 <a href='{paper.pdf_link}'>PDF</a>]
+                            {pdf_link}
                             <div class='paper-abstract'><strong>Abstract</strong><br>{paper.abstract}</div>
                         """,
                             unsafe_allow_html=True,
                         )
 
             st.markdown(
-                """
+                f"""
                 <div style="font-size: 0.85rem; color: #777">
-                    Thank you to arXiv for use of its open access interoperability.
+                    {search_service.attribution}
                 </div>
                 """,
                 unsafe_allow_html=True,

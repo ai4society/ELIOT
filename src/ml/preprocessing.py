@@ -1,7 +1,7 @@
 import logging
 import re
 from datetime import timedelta
-from typing import List
+from typing import List, Sequence
 
 import nltk
 import numpy as np
@@ -14,7 +14,6 @@ from sklearn.feature_extraction.text import CountVectorizer
 from sklearn.preprocessing import normalize
 from umap import UMAP
 
-from arxiv_searcher import Paper
 from utils import timeit
 
 
@@ -93,10 +92,10 @@ def clean_and_lemmatize(text: str) -> str:
 
 @timeit
 @st.cache_data(ttl=timedelta(hours=1), max_entries=25, show_spinner=False)
-def preprocess_texts(papers: List[Paper]) -> List[str]:
+def preprocess_texts(texts: Sequence[str]) -> List[str]:
     """Cleans and lemmatizes texts. Returns preprocessed strings."""
-    logging.info(f"Preprocessing & Lemmatizing {len(papers)} papers...")
-    return [clean_and_lemmatize(doc) for doc in [p.title + " " + p.abstract for p in papers]]
+    logging.info(f"Preprocessing & Lemmatizing {len(texts)} texts...")
+    return [clean_and_lemmatize(text) for text in texts]
 
 
 @timeit

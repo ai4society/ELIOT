@@ -1,5 +1,5 @@
 import logging
-from typing import Dict, List, Tuple
+from typing import Dict, List
 
 import numpy as np
 from kneed import KneeLocator
@@ -9,9 +9,7 @@ from sklearn.metrics import (
     davies_bouldin_score,
     silhouette_score,
 )
-from umap import UMAP
-
-from arxiv_searcher import Paper
+from domain.models import Paper
 from utils import timeit
 
 from .preprocessing import (
@@ -25,6 +23,11 @@ MAX_NUMBER_OF_CLUSTERS = 15
 _DEFAULT_METRICS = {"SIL": 0, "DBI": 0, "CHI": 0}
 
 
+def _paper_texts(papers: List[Paper]) -> List[str]:
+    """Prepare source-neutral text input for the ML preprocessing boundary."""
+    return [f"{paper.title} {paper.abstract}" for paper in papers]
+
+
 @timeit
 def get_optimal_k(papers: List[Paper]) -> int:
     """
@@ -36,7 +39,7 @@ def get_optimal_k(papers: List[Paper]) -> int:
 
     logging.info("Calculating optimal number of clusters...")
     try:
-        X_cleaned = preprocess_texts(papers)
+        X_cleaned = preprocess_texts(_paper_texts(papers))
         X_normalized = embed_and_reduce(X_cleaned)
         K_range = range(2, MAX_NUMBER_OF_CLUSTERS)
         inertias = []
@@ -64,7 +67,7 @@ def get_papers_clusters_agglomerative(papers: List[Paper], n_clusters: int = 5):
         n_clusters = MAX_NUMBER_OF_CLUSTERS
 
     try:
-        X_cleaned = preprocess_texts(papers)
+        X_cleaned = preprocess_texts(_paper_texts(papers))
         X_normalized = embed_and_reduce(X_cleaned)
         model = AgglomerativeClustering(
             n_clusters=n_clusters, metric="cosine", linkage="average"
@@ -110,7 +113,7 @@ def get_paper_clusters_hdbscan(papers: List[Paper]):
         return {0: papers}, {}, _DEFAULT_METRICS
 
     try:
-        X_cleaned = preprocess_texts(papers)
+        X_cleaned = preprocess_texts(_paper_texts(papers))
         X_normalized = embed_and_reduce(X_cleaned)
         model = HDBSCAN(
             metric="euclidean",
