@@ -28,7 +28,7 @@ MAXIMUM_KEYWORDS_ALLOWED = 12
 
 # Display names intentionally remain unchanged so the existing UI is preserved.
 ARXIV_CATEGORIES = {
-    "Computer Science": T.cs.AI,
+    "Computer Science": T.cs,
     "Mathematics": T.math,
     "Physics": [
         T.astro_ph,
@@ -48,7 +48,7 @@ ARXIV_CATEGORIES = {
     "Statistics": T.stat,
     "Electrical Eng. & Systems Sci.": T.eess,
     "Quantitative Biology": T.q_bio,
-    "Quantitative Finance": T.q_fin.CP,
+    "Quantitative Finance": T.q_fin,
     "Economics": T.econ,
 }
 
