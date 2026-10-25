@@ -70,7 +70,20 @@ def sort_cluster_ids(cluster_ids: List[int]) -> List[int]:
     noise_cluster = [c for c in cluster_ids if is_noise_cluster(c)]
     return all_papers + normal_clusters + noise_cluster
 
-def create_cluster_viz(ordered_papers: List[Paper], all_labels: List[str], metrics: dict):
+def build_cluster_color_map(cluster_ids: List[int]):
+    palette = px.colors.qualitative.Plotly
+    color_map = {}
+    for i, cid in enumerate(cluster_ids):
+        color_map[get_cluster_name(cid)] = palette[i % len(palette)]
+    return color_map
+
+
+def create_scatter_viz(
+    ordered_papers: List[Paper],
+    all_labels: List[str],
+    metrics: dict,
+    color_map: dict = None,
+):
     years = [p.published.year for p in ordered_papers]
     cluster_nums = [int(label) for label in all_labels]
     K = len(set(all_labels))
@@ -129,6 +142,7 @@ def create_cluster_viz(ordered_papers: List[Paper], all_labels: List[str], metri
             title="Year",
             tickmode="linear",
             dtick=1,
+            tickformat="d",
             showgrid=True,
             zeroline=False,
         ),
@@ -170,12 +184,183 @@ def create_cluster_viz(ordered_papers: List[Paper], all_labels: List[str], metri
     return st.plotly_chart(fig, height=height, config={"displayModeBar": True})
 
 
-def build_cluster_color_map(cluster_ids: List[int]):
-    palette = px.colors.qualitative.Plotly
-    color_map = {}
-    for i, cid in enumerate(cluster_ids):
-        color_map[get_cluster_name(cid)] = palette[i % len(palette)]
-    return color_map
+def create_per_cluster_line_viz(
+    ordered_papers: List[Paper],
+    all_labels: List[str],
+    metrics: dict,
+    color_map: dict = None,
+):
+    years = [p.published.year for p in ordered_papers]
+    cluster_nums = [int(label) for label in all_labels]
+
+    all_years = list(range(min(years), max(years) + 1))
+    unique_cluster_ids = sorted(list(set(cluster_nums)))
+    unique_clusters = [get_cluster_name(cid) for cid in unique_cluster_ids]
+
+    grid = pd.MultiIndex.from_product(
+        [all_years, unique_clusters],
+        names=["Year", "Cluster"]
+    ).to_frame().reset_index(drop=True)
+
+    df_raw = pd.DataFrame({
+        "Year": years,
+        "Cluster": [get_cluster_name(cid) for cid in cluster_nums],
+    })
+    counts = df_raw.groupby(["Year", "Cluster"]).size().reset_index(name="Number of Papers")
+
+    df_line = pd.merge(grid, counts, on=["Year", "Cluster"], how="left").fillna(0)
+    df_line["Number of Papers"] = df_line["Number of Papers"].astype(int)
+    df_line = df_line.sort_values(by=["Year", "Cluster"])
+
+    fig = px.line(
+        df_line,
+        x="Year",
+        y="Number of Papers",
+        color="Cluster",
+        color_discrete_map=color_map,
+        category_orders={"Cluster": unique_clusters},
+        markers=True,
+        title="Publications per Year by Cluster",
+    )
+
+    fig.update_traces(
+        line=dict(width=2.5),
+        marker=dict(size=8),
+        hovertemplate="<b>%{data.name}</b><br>Year: %{x}<br>Number of Papers: %{y}<extra></extra>",
+    )
+
+    max_papers = df_line["Number of Papers"].max() if not df_line.empty else 0
+    dtick_val = 1 if max_papers <= 10 else None
+
+    fig.update_layout(
+        font=dict(family="Inter, Arial, sans-serif", size=13),
+        title=dict(font=dict(size=16), x=0.01),
+        legend=dict(
+            x=1.02,
+            y=1.0,
+            xanchor="left",
+            yanchor="top",
+            title_text="Cluster",
+        ),
+        xaxis=dict(
+            title="Year",
+            tickmode="linear",
+            dtick=1,
+            tickformat="d",
+            showgrid=True,
+            zeroline=False,
+        ),
+        yaxis=dict(
+            title="Number of Papers",
+            rangemode="tozero",
+            tickmode="linear" if dtick_val else "auto",
+            dtick=dtick_val,
+            showgrid=True,
+            zeroline=False,
+        ),
+        hovermode="closest",
+        margin=dict(r=200),
+    )
+
+    fig.add_annotation(
+        x=1.01,
+        y=0,
+        xref="paper",
+        yref="paper",
+        xanchor="left",
+        yanchor="top",
+        align="left",
+        showarrow=False,
+        font=dict(size=11),
+        text=(
+            "Metrics (Based on All Clusters):<br>"
+            f"     <a href='https://en.wikipedia.org/wiki/Davies%E2%80%93Bouldin_index' target='_blank'><b>Davies-Bouldin</b></a>: {metrics['DBI']:.2f}<br>"
+            f"     <a href='https://en.wikipedia.org/wiki/Calinski%E2%80%93Harabasz_index' target='_blank'><b>Calinski-Harabasz</b></a>: {metrics['CHI']:.2f}<br>"
+            f"     <a href='https://en.wikipedia.org/wiki/Silhouette_(clustering)' target='_blank'><b>Silhouette Score</b></a>: {metrics['SIL']:.3f}"
+        ),
+    )
+
+    return st.plotly_chart(fig, height=480, config={"displayModeBar": True})
+
+
+def create_overall_bar_viz(ordered_papers: List[Paper]):
+    years = [p.published.year for p in ordered_papers]
+    all_years = list(range(min(years), max(years) + 1))
+    year_labels = [str(y) for y in all_years]
+
+    year_counts = pd.Series(years).value_counts().to_dict()
+    df_overall = pd.DataFrame({
+        "Year": year_labels,
+        "Number of Papers": [year_counts.get(y, 0) for y in all_years]
+    })
+
+    fig = px.bar(
+        df_overall,
+        x="Year",
+        y="Number of Papers",
+        category_orders={"Year": year_labels},
+        title="Total Publications per Year Across All Clusters",
+        text="Number of Papers",
+    )
+
+    fig.update_traces(
+        marker_color="#73000a",
+        marker_line_color="#5a0008",
+        marker_line_width=1,
+        opacity=0.90,
+        textposition="outside",
+        hovertemplate="<b>Year:</b> %{x}<br><b>Total Papers:</b> %{y}<extra></extra>",
+    )
+
+    max_papers = df_overall["Number of Papers"].max() if not df_overall.empty else 0
+    dtick_val = 1 if max_papers <= 10 else None
+
+    fig.update_layout(
+        font=dict(family="Inter, Arial, sans-serif", size=13),
+        title=dict(font=dict(size=16), x=0.01),
+        xaxis=dict(
+            title="Year",
+            type="category",
+            showgrid=False,
+            zeroline=False,
+        ),
+        yaxis=dict(
+            title="Number of Papers",
+            rangemode="tozero",
+            tickmode="linear" if dtick_val else "auto",
+            dtick=dtick_val,
+            showgrid=True,
+            zeroline=False,
+        ),
+        hovermode="closest",
+        margin=dict(r=50, t=50, b=50, l=50),
+    )
+
+    return st.plotly_chart(fig, height=480, config={"displayModeBar": True})
+
+
+def create_cluster_viz(
+    ordered_papers: List[Paper],
+    all_labels: List[str],
+    metrics: dict,
+    color_map: dict = None,
+    viz_mode: str = "Scatter Plot",
+):
+    if not ordered_papers:
+        st.info("No papers available to visualize.")
+        return
+
+    if color_map is None:
+        cluster_ids = sorted(list(set(int(label) for label in all_labels)))
+        color_map = build_cluster_color_map(cluster_ids)
+
+    if viz_mode == "Per Cluster":
+        return create_per_cluster_line_viz(ordered_papers, all_labels, metrics, color_map)
+    elif viz_mode == "Overall":
+        return create_overall_bar_viz(ordered_papers)
+    else:
+        return create_scatter_viz(ordered_papers, all_labels, metrics, color_map)
+
 
 
 def get_default_session_state():
@@ -586,7 +771,26 @@ if st.session_state["search_results"].get("searched") and st.session_state["sear
                             f"</div>",
                             unsafe_allow_html=True
                         )
- 
+            # Visualization Mode selector
+            viz_options = ["Scatter Plot", "Per Cluster", "Overall"]
+            if hasattr(st, "segmented_control"):
+                viz_mode = st.segmented_control(
+                    "Visualization Mode",
+                    options=viz_options,
+                    default="Scatter Plot",
+                    key="trend_viz_mode",
+                )
+            else:
+                viz_mode = st.radio(
+                    "Visualization Mode",
+                    options=viz_options,
+                    index=0,
+                    horizontal=True,
+                    key="trend_viz_mode",
+                )
+            if not viz_mode:
+                viz_mode = "Scatter Plot"
+
             try:
                 # Flatten the clusters to match the dataframe indices (skip All Papers and noise)
                 # Only include clusters within the visible set (respects optimal_k / show_all)
@@ -602,11 +806,17 @@ if st.session_state["search_results"].get("searched") and st.session_state["sear
                         all_labels.append(str(label))
 
                 metrics = st.session_state["search_results"].get("metrics")
-                create_cluster_viz(ordered_papers, all_labels, {
-                    "DBI": metrics.get("DBI", 0.0),
-                    "CHI": metrics.get("CHI", 0.0),
-                    "SIL": metrics.get("SIL", 0.0),
-                })
+                create_cluster_viz(
+                    ordered_papers,
+                    all_labels,
+                    {
+                        "DBI": metrics.get("DBI", 0.0),
+                        "CHI": metrics.get("CHI", 0.0),
+                        "SIL": metrics.get("SIL", 0.0),
+                    },
+                    color_map=color_map,
+                    viz_mode=viz_mode,
+                )
             except Exception as e:
                 st.warning("Visualization failed")
                 logging.error(f"Visualization failed: {e}")

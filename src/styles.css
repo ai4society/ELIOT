@@ -472,3 +472,22 @@ div[data-testid="stTooltipIcon"] svg {
 div[data-testid="stTooltipIcon"]:hover {
     transform: scale(1.4);
 }
+
+/* ─────────────────────────────────────────────
+   Visualization Mode Control
+───────────────────────────────────────────── */
+div[data-testid="stSegmentedControl"] {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    margin-top: 0.5rem;
+    margin-bottom: 0.8rem;
+}
+
+div[data-testid="stRadio"]:has(input[name*="trend_viz_mode"]) {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    margin-top: 0.5rem;
+    margin-bottom: 0.8rem;
+}
