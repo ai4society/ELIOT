@@ -78,6 +78,20 @@ div[data-testid="stRadio"]>label p {
     transition: opacity var(--transition);
 }
 
+.header-github-link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem;
+    margin-left: 0.75rem;
+    padding: 0.5rem;
+}
+
+.header-link:focus-visible {
+    outline: 2px solid var(--uofsc-garnet);
+    outline-offset: 2px;
+}
+
 .header-link:hover {
     opacity: 0.7;
     color: var(--uofsc-black) !important;
